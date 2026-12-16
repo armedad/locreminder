@@ -45,7 +45,8 @@ android {
 
     defaultConfig {
         applicationId = "com.zaifears.locreminder"
-        minSdk = 23
+        // Private branch only. Flutter 3.50 rewrites a literal 23 on every build.
+        minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
