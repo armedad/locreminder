@@ -32,6 +32,7 @@ class NativeBridge {
       'triggerOnEntry':
           (alarm.everyEntry || alarm.isExitTrigger) ? 1 : alarm.triggerOnEntry,
       'autoEndOnExit': alarm.effectiveAutoEndOnExit,
+      'alarmLength': alarm.alarmLength.value,
     });
   }
 
@@ -131,10 +132,15 @@ class NativeBridge {
 
   // -------------------------------------------------------------- alarm sound
 
-  /// Returns `{uri, name, vibrate}`. A null `uri` means the system default.
+  /// Returns `{uri, name, vibrate, alarmLength}`. A null `uri` means the system default.
   Future<Map<Object?, Object?>> getAlarmSound() async {
     final result = await _channel.invokeMethod<Map<Object?, Object?>>('getAlarmSound');
     return result ?? const {};
+  }
+
+  /// Sets the global default Alarm length (`5`, `10`, `15`, `30`, `geofence`, `indefinite`).
+  Future<void> setAlarmLength(String length) {
+    return _channel.invokeMethod<void>('setAlarmLength', {'length': length});
   }
 
   /// Opens the system ringtone picker. Returns `{uri, name}`, or null when

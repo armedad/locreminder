@@ -35,6 +35,27 @@ class AlarmSettings(private val context: Context) {
 
     fun useMiles(): Boolean = prefs.getBoolean(KEY_USE_MILES, false)
 
+    /**
+     * Global default full-screen ring length for alarms set to "default".
+     *
+     * Stored as one of [ALARM_LENGTH_VALUES]. Missing / unknown →
+     * [DEFAULT_ALARM_LENGTH] (10 seconds).
+     */
+    fun alarmLength(): String {
+        val raw = prefs.getString(KEY_ALARM_LENGTH, DEFAULT_ALARM_LENGTH)
+        return sanitizeAlarmLength(raw)
+    }
+
+    fun setAlarmLength(value: String) {
+        prefs.edit().putString(KEY_ALARM_LENGTH, sanitizeAlarmLength(value)).apply()
+    }
+
+    /**
+     * Timed auto-stop delay for the global default, or null when the ring
+     * should not be cut by a timer (geofence / indefinite).
+     */
+    fun alarmLengthMillis(): Long? = millisForAlarmLength(alarmLength())
+
     fun setSound(uri: Uri?, name: String?) {
         prefs.edit().apply {
             if (uri == null) {
@@ -87,6 +108,37 @@ class AlarmSettings(private val context: Context) {
         private const val KEY_SOUND_NAME = "sound_name"
         private const val KEY_VIBRATE = "vibrate"
         private const val KEY_USE_MILES = "use_miles"
+        private const val KEY_ALARM_LENGTH = "alarm_length"
+
+        const val VALUE_5_SEC = "5"
+        const val VALUE_10_SEC = "10"
+        const val VALUE_15_SEC = "15"
+        const val VALUE_30_SEC = "30"
+        const val VALUE_GEOFENCE = "geofence"
+        const val VALUE_INDEFINITE = "indefinite"
+
+        /** Initial global default when the user has never changed Settings. */
+        const val DEFAULT_ALARM_LENGTH = VALUE_10_SEC
+
+        val ALARM_LENGTH_VALUES = setOf(
+            VALUE_5_SEC,
+            VALUE_10_SEC,
+            VALUE_15_SEC,
+            VALUE_30_SEC,
+            VALUE_GEOFENCE,
+            VALUE_INDEFINITE,
+        )
+
+        fun sanitizeAlarmLength(raw: String?): String =
+            if (raw != null && raw in ALARM_LENGTH_VALUES) raw else DEFAULT_ALARM_LENGTH
+
+        fun millisForAlarmLength(length: String): Long? = when (length) {
+            VALUE_5_SEC -> 5_000L
+            VALUE_10_SEC -> 10_000L
+            VALUE_15_SEC -> 15_000L
+            VALUE_30_SEC -> 30_000L
+            else -> null
+        }
 
         /** Best-effort human-readable name for a sound URI. */
         fun displayNameFor(context: Context, uri: Uri): String {

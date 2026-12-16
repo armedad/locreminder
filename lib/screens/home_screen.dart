@@ -411,6 +411,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       activeWindow: picked.activeWindow,
       triggerOnEntry: picked.triggerOnEntry,
       autoEndOnExit: picked.autoEndOnExit,
+      alarmLength: picked.alarmLength,
     );
 
     await _persistAlarm(alarm);
@@ -563,6 +564,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       clearActiveWindow: picked.activeWindow == null,
       triggerOnEntry: picked.triggerOnEntry,
       autoEndOnExit: picked.autoEndOnExit,
+      alarmLength: picked.alarmLength,
     );
 
     // Nothing changed — no work to do.
@@ -576,6 +578,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         updated.activeWindow == alarm.activeWindow &&
         updated.triggerOnEntry == alarm.triggerOnEntry &&
         updated.autoEndOnExit == alarm.autoEndOnExit &&
+        updated.alarmLength == alarm.alarmLength &&
         updated.repeatDays.length == alarm.repeatDays.length &&
         updated.repeatDays.containsAll(alarm.repeatDays)) {
       return;

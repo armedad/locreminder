@@ -914,7 +914,9 @@ class LocationWatchService : Service() {
             }
             try {
                 ContextCompat.startForegroundService(this, alarmIntent)
-                if (entry.effectiveAutoEndOnExit) {
+                val stopOnLeave = entry.effectiveAutoEndOnExit ||
+                    entry.shouldStopRingOnGeofenceExit(AlarmSettings(this))
+                if (stopOnLeave) {
                     pendingAutoEndZones[entry.id] = PendingAutoEnd(
                         entry = entry,
                         startedAtElapsed = SystemClock.elapsedRealtime(),

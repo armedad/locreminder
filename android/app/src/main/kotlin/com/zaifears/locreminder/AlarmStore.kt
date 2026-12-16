@@ -53,6 +53,12 @@ data class AlarmEntry(
      * exit-triggered alarms.
      */
     val autoEndOnExit: Boolean = false,
+    /**
+     * Per-alarm full-screen ring cut-off. [ALARM_LENGTH_FOLLOW_SETTINGS]
+     * uses [AlarmSettings.alarmLength]. Concrete values are the same tokens
+     * as [AlarmSettings.ALARM_LENGTH_VALUES].
+     */
+    val alarmLength: String = ALARM_LENGTH_FOLLOW_SETTINGS,
 ) {
     /** Survives after ringing (day schedule or Always), unlike a one-shot. */
     val repeats: Boolean get() = everyEntry || repeatDays.isNotEmpty()
@@ -63,6 +69,28 @@ data class AlarmEntry(
     val isNotificationOnly: Boolean get() = alertMode == ALERT_MODE_NOTIFICATION
     val isExitTrigger: Boolean get() = triggerType == TRIGGER_TYPE_EXIT
     val effectiveAutoEndOnExit: Boolean get() = autoEndOnExit && !isExitTrigger
+
+    /** Concrete length after resolving "follow Settings". */
+    fun resolvedAlarmLength(settings: AlarmSettings): String {
+        val raw = if (alarmLength == ALARM_LENGTH_FOLLOW_SETTINGS) {
+            settings.alarmLength()
+        } else {
+            alarmLength
+        }
+        return AlarmSettings.sanitizeAlarmLength(raw)
+    }
+
+    /** Timer delay, or null for geofence / indefinite. */
+    fun alarmLengthMillis(settings: AlarmSettings): Long? =
+        AlarmSettings.millisForAlarmLength(resolvedAlarmLength(settings))
+
+    /**
+     * Geofence length stops the ring on leave. Exit-triggered alarms already
+     * fired because the user left, so this does not apply to them.
+     * Indefinite never stops on leave.
+     */
+    fun shouldStopRingOnGeofenceExit(settings: AlarmSettings): Boolean =
+        !isExitTrigger && resolvedAlarmLength(settings) == AlarmSettings.VALUE_GEOFENCE
     val hasTimeWindow: Boolean
         get() = activeStartMinute != null &&
             activeEndMinute != null &&
@@ -162,6 +190,18 @@ data class AlarmEntry(
         const val TRIGGER_TYPE_EXIT = "exit"
         const val DEFAULT_WINDOW_LEAD_MINUTES = 30
         private const val MINUTES_PER_DAY = 24 * 60
+
+        /** Per-alarm token: use Settings → Alarm length. */
+        const val ALARM_LENGTH_FOLLOW_SETTINGS = "default"
+
+        fun sanitizeAlarmLength(raw: String?): String {
+            if (raw == ALARM_LENGTH_FOLLOW_SETTINGS) return raw
+            return if (raw != null && raw in AlarmSettings.ALARM_LENGTH_VALUES) {
+                raw
+            } else {
+                ALARM_LENGTH_FOLLOW_SETTINGS
+            }
+        }
     }
 }
 
@@ -217,6 +257,9 @@ class AlarmStore(context: Context) {
                     obj.optInt("triggerOnEntry", 1).coerceIn(1, 10)
                 },
                 autoEndOnExit = autoEndOnExit,
+                alarmLength = AlarmEntry.sanitizeAlarmLength(
+                    obj.optString("alarmLength", AlarmEntry.ALARM_LENGTH_FOLLOW_SETTINGS),
+                ),
             )
         }
 
@@ -269,6 +312,9 @@ class AlarmStore(context: Context) {
             }
             if (e.effectiveAutoEndOnExit) {
                 obj.put("autoEndOnExit", true)
+            }
+            if (e.alarmLength != AlarmEntry.ALARM_LENGTH_FOLLOW_SETTINGS) {
+                obj.put("alarmLength", e.alarmLength)
             }
             array.put(obj)
         }

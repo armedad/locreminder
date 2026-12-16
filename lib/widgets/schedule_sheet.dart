@@ -75,17 +75,64 @@ Future<ScheduleSelection?> showScheduleSheet(
   );
 }
 
-/// Lets the user choose between a full-screen alarm and a standard notification.
-Future<AlertMode?> showAlertModeSheet(
+/// Alert style plus full-screen ring length returned by [showAlertModeSheet].
+class AlertSelection {
+  const AlertSelection({
+    required this.alertMode,
+    this.alarmLength = AlarmLength.useDefault,
+  });
+
+  final AlertMode alertMode;
+
+  /// Full-screen ring cut-off; ignored when [alertMode] is notification-only.
+  /// [AlarmLength.useDefault] follows Settings → Alarm length.
+  final AlarmLength alarmLength;
+}
+
+/// Lets the user choose between a full-screen alarm and a standard notification,
+/// and how long a full-screen alarm rings.
+Future<AlertSelection?> showAlertModeSheet(
   BuildContext context,
-  AlertMode current,
+  AlertSelection current,
 ) {
-  return showModalBottomSheet<AlertMode>(
+  return showModalBottomSheet<AlertSelection>(
     context: context,
     showDragHandle: true,
-    builder: (context) {
-      final scheme = Theme.of(context).colorScheme;
-      return SafeArea(
+    isScrollControlled: true,
+    builder: (context) => _AlertSheet(initial: current),
+  );
+}
+
+class _AlertSheet extends StatefulWidget {
+  const _AlertSheet({required this.initial});
+
+  final AlertSelection initial;
+
+  @override
+  State<_AlertSheet> createState() => _AlertSheetState();
+}
+
+class _AlertSheetState extends State<_AlertSheet> {
+  late AlertMode _mode = widget.initial.alertMode;
+  late AlarmLength _length = widget.initial.alarmLength;
+
+  bool get _isFullScreen => _mode == AlertMode.alarm;
+
+  void _commit() {
+    Navigator.of(context).pop(
+      AlertSelection(
+        alertMode: _mode,
+        alarmLength: _isFullScreen ? _length : AlarmLength.useDefault,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    return SafeArea(
+      child: SingleChildScrollView(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
           child: Column(
@@ -95,40 +142,99 @@ Future<AlertMode?> showAlertModeSheet(
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Text(
-                  'Alert style',
+                  'Alert',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
               ListTile(
-                selected: current == AlertMode.alarm,
+                selected: _mode == AlertMode.alarm,
                 leading: Icon(Icons.alarm, color: scheme.primary),
                 title: const Text('Full-screen alarm'),
                 subtitle: const Text(
                   'Loops on the alarm channel, sounds on silent, and covers your lock screen.',
                 ),
-                trailing: current == AlertMode.alarm
+                trailing: _mode == AlertMode.alarm
                     ? Icon(Icons.check, color: scheme.primary)
                     : null,
-                onTap: () => Navigator.of(context).pop(AlertMode.alarm),
+                onTap: () => setState(() => _mode = AlertMode.alarm),
               ),
               ListTile(
-                selected: current == AlertMode.notification,
+                selected: _mode == AlertMode.notification,
                 leading: Icon(Icons.notifications_outlined, color: scheme.primary),
                 title: const Text('Notification only'),
                 subtitle: const Text(
                   'Posts one standard notification and respects silent mode.',
                 ),
-                trailing: current == AlertMode.notification
+                trailing: _mode == AlertMode.notification
                     ? Icon(Icons.check, color: scheme.primary)
                     : null,
-                onTap: () => Navigator.of(context).pop(AlertMode.notification),
+                onTap: () => setState(() => _mode = AlertMode.notification),
+              ),
+              if (_isFullScreen) ...[
+                const Divider(height: 24),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(
+                    'Alarm length',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: scheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: InputDecorator(
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      contentPadding:
+                          EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<AlarmLength>(
+                        isExpanded: true,
+                        value: _length,
+                        items: [
+                          for (final option in AlarmLength.perAlarmOptions)
+                            DropdownMenuItem(
+                              value: option,
+                              child: Text(option.label),
+                            ),
+                        ],
+                        onChanged: (value) {
+                          if (value == null) return;
+                          setState(() => _length = value);
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                  child: Text(
+                    _length.subtitle,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                  ),
+                ),
+              ],
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: _commit,
+                    child: const Text('Save alert'),
+                  ),
+                ),
               ),
             ],
           ),
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
 }
 
 enum _RepeatFrequency { once, oncePerDay, always }
