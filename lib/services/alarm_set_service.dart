@@ -29,8 +29,36 @@ abstract final class AlarmSetService {
     return set.places.every((place) => existing.contains(place.label));
   }
 
+  /// Ledger value for an alarm the user changed. The file must not overwrite it.
+  static const keptByUser = 'user';
+
+  /// Fingerprint of the fields a set file writes onto an alarm.
+  static String fingerprint(LocationAlarm alarm) {
+    final days = alarm.repeatDays.toList()..sort();
+    final window = alarm.activeWindow;
+    return [
+      alarm.latitude.toStringAsFixed(6),
+      alarm.longitude.toStringAsFixed(6),
+      alarm.radiusMeters.toStringAsFixed(1),
+      alarm.everyEntry ? '1' : '0',
+      alarm.autoEndOnExit ? '1' : '0',
+      alarm.triggerOnEntry.toString(),
+      days.join(','),
+      if (window == null) '-' else '${window.startMinute}-${window.endMinute}',
+    ].join('|');
+  }
+
   /// Refreshes pin and schedule on existing exact labels. Does not create.
-  static AlarmSetChange refreshSchedules(List<LocationAlarm> alarms, AlarmSet set) {
+  ///
+  /// [ledger] maps an alarm id to the fingerprint last written by a set file,
+  /// or [keptByUser]. An alarm that does not still match that fingerprint is
+  /// left alone. With no prior fingerprint, an alarm that already differs from
+  /// the file is treated as the user's copy (an upgrade from an older build).
+  static AlarmSetChange refreshSchedules(
+    List<LocationAlarm> alarms,
+    AlarmSet set, {
+    Map<String, String>? ledger,
+  }) {
     final placeByLabel = {for (final place in set.places) place.label: place};
     final updated = <LocationAlarm>[];
     final next = <LocationAlarm>[];
@@ -41,13 +69,24 @@ abstract final class AlarmSetService {
         next.add(alarm);
         continue;
       }
-      final synced = _apply(alarm, place);
-      if (_differs(alarm, synced)) {
-        updated.add(synced);
-        next.add(synced);
-      } else {
+      final template = fingerprint(_apply(alarm, place));
+      final current = fingerprint(alarm);
+      final previous = ledger?[alarm.id];
+      final edited = previous == keptByUser || (previous != null && previous != current);
+      if (edited || (previous == null && current != template)) {
+        ledger?[alarm.id] = keptByUser;
         next.add(alarm);
+        continue;
       }
+      if (current == template) {
+        ledger?[alarm.id] = template;
+        next.add(alarm);
+        continue;
+      }
+      final synced = _apply(alarm, place);
+      ledger?[alarm.id] = fingerprint(synced);
+      updated.add(synced);
+      next.add(synced);
     }
 
     return AlarmSetChange(
@@ -58,14 +97,16 @@ abstract final class AlarmSetService {
     );
   }
 
-  /// Adds missing places and refreshes ones already saved under the same label.
+  /// Adds missing places. Existing alarms are refreshed only when [ledger]
+  /// says the file last wrote them and the user has not changed them since.
   static AlarmSetChange enable(
     List<LocationAlarm> alarms,
     AlarmSet set, {
     DateTime? now,
     String Function()? newId,
+    Map<String, String>? ledger,
   }) {
-    final refreshed = refreshSchedules(alarms, set);
+    final refreshed = refreshSchedules(alarms, set, ledger: ledger);
     final existingLabels = refreshed.alarms.map((a) => a.label).toSet();
     final createdAt = now ?? DateTime.now();
     final idFactory = newId ?? () => DateTime.now().microsecondsSinceEpoch.toString();
@@ -88,6 +129,7 @@ abstract final class AlarmSetService {
         ),
       );
       existingLabels.add(place.label);
+      ledger?[added.last.id] = fingerprint(added.last);
     }
 
     return AlarmSetChange(
@@ -100,7 +142,11 @@ abstract final class AlarmSetService {
 
   /// Removes alarms whose label exactly matches a place in [set].
   /// Renamed alarms are kept.
-  static AlarmSetChange disable(List<LocationAlarm> alarms, AlarmSet set) {
+  static AlarmSetChange disable(
+    List<LocationAlarm> alarms,
+    AlarmSet set, {
+    Map<String, String>? ledger,
+  }) {
     final labels = set.places.map((place) => place.label).toSet();
     if (labels.isEmpty) {
       return AlarmSetChange(
@@ -118,6 +164,11 @@ abstract final class AlarmSetService {
         removed.add(alarm);
       } else {
         kept.add(alarm);
+      }
+    }
+    if (ledger != null) {
+      for (final alarm in removed) {
+        ledger.remove(alarm.id);
       }
     }
 

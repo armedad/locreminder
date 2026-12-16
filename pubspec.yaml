@@ -32,3 +32,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/
+    # Private branch only. Copied into the phone's alarm-sets folder on launch.
+    - alarm-sets/bellevue-speed-cameras.json
+    - alarm-sets/seattle-speed-cameras.json

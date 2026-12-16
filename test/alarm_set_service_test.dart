@@ -8,6 +8,7 @@ import 'package:locreminder/models/location_alarm.dart';
 import 'package:locreminder/services/alarm_set_folder.dart';
 import 'package:locreminder/services/alarm_set_loader.dart';
 import 'package:locreminder/services/alarm_set_service.dart';
+import 'package:locreminder/services/bundled_alarm_sets.dart';
 
 AlarmSet _parse(String source, {String id = 'sample'}) {
   final set = AlarmSet.parseJson(source, id: id);
@@ -103,10 +104,10 @@ void main() {
       expect(AlarmSetService.isEnabled(change.alarms, set), isTrue);
     });
 
-    test('refreshSchedules updates an existing place', () {
+    test('refreshSchedules keeps an alarm the user already changed', () {
       final set = _parse(_bellevue);
       final school = set.places.last;
-      final stale = LocationAlarm(
+      final edited = LocationAlarm(
         id: '1',
         label: school.label,
         latitude: 1,
@@ -117,11 +118,57 @@ void main() {
         repeatDays: RepeatSchedule.daily,
         everyEntry: true,
       );
-      final change = AlarmSetService.refreshSchedules([stale], set);
+      final ledger = <String, String>{};
+      final change = AlarmSetService.refreshSchedules([edited], set, ledger: ledger);
+      expect(change.updated, isEmpty);
+      expect(change.alarms.single.latitude, 1);
+      expect(ledger[edited.id], AlarmSetService.keptByUser);
+    });
+
+    test('refreshSchedules updates an alarm that still matches the last file', () {
+      final set = _parse(_bellevue);
+      final school = set.places.last;
+      final stock = LocationAlarm(
+        id: '1',
+        label: school.label,
+        latitude: school.latitude,
+        longitude: school.longitude,
+        radiusMeters: school.radiusMeters,
+        isActive: true,
+        createdAt: DateTime.utc(2026, 1, 1),
+        repeatDays: RepeatSchedule.daily,
+        everyEntry: true,
+        autoEndOnExit: true,
+      );
+      final ledger = {stock.id: AlarmSetService.fingerprint(stock)};
+      final change = AlarmSetService.refreshSchedules([stock], set, ledger: ledger);
       expect(change.updated, hasLength(1));
       expect(change.updated.single.latitude, school.latitude);
       expect(change.updated.single.repeatDays, RepeatSchedule.weekdays);
       expect(change.updated.single.activeWindow, AlarmSet.schoolWindow);
+      expect(ledger[stock.id], AlarmSetService.fingerprint(change.updated.single));
+    });
+
+    test('refreshSchedules stamps an untouched alarm and does not rewrite it', () {
+      final set = _parse(_bellevue);
+      final place = set.places.first;
+      final stock = LocationAlarm(
+        id: 'stock',
+        label: place.label,
+        latitude: place.latitude,
+        longitude: place.longitude,
+        radiusMeters: place.radiusMeters,
+        isActive: true,
+        createdAt: DateTime.utc(2026, 1, 1),
+        repeatDays: place.repeatDays,
+        everyEntry: place.everyEntry,
+        autoEndOnExit: place.autoEndOnExit,
+        activeWindow: place.activeWindow,
+      );
+      final ledger = <String, String>{};
+      final change = AlarmSetService.refreshSchedules([stock], set, ledger: ledger);
+      expect(change.updated, isEmpty);
+      expect(ledger[stock.id], AlarmSetService.fingerprint(stock));
     });
 
     test('enable is idempotent for labels already present', () {
@@ -197,6 +244,27 @@ void main() {
         AlarmSetFolder.filenameForUrl(Uri.parse('https://example.com/')),
         'alarm-set.json',
       );
+    });
+  });
+
+  group('BundledAlarmSets', () {
+    test('writes shipped files and skips unchanged bytes', () async {
+      final dir = await Directory.systemTemp.createTemp('bundled-sets');
+      addTearDown(() => dir.delete(recursive: true));
+      await BundledAlarmSets.writeIfChanged(dir, {
+        'bellevue-speed-cameras.json': [1, 2, 3],
+      });
+      final file = File('${dir.path}/bellevue-speed-cameras.json');
+      final firstWrite = file.lastModifiedSync();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await BundledAlarmSets.writeIfChanged(dir, {
+        'bellevue-speed-cameras.json': [1, 2, 3],
+      });
+      expect(file.lastModifiedSync(), firstWrite);
+      await BundledAlarmSets.writeIfChanged(dir, {
+        'bellevue-speed-cameras.json': [4, 5],
+      });
+      expect(await file.readAsBytes(), [4, 5]);
     });
   });
 

@@ -11,8 +11,10 @@ import '../models/alarm_set.dart';
 import '../models/location_alarm.dart';
 import '../services/alarm_repository.dart';
 import '../services/alarm_set_folder.dart';
+import '../services/alarm_set_ledger.dart';
 import '../services/alarm_set_loader.dart';
 import '../services/alarm_set_service.dart';
+import '../services/bundled_alarm_sets.dart';
 import '../services/native_bridge.dart';
 import '../services/offline_maps.dart';
 import '../services/share_resolver.dart';
@@ -97,6 +99,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// JSON alarm sets found on disk. Not compiled into the app.
   List<AlarmSet> _alarmSets = const [];
+  Map<String, String> _alarmSetLedger = {};
 
   @override
   void initState() {
@@ -167,6 +170,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       final style = await MapStyleStore.load();
       if (mounted) setState(() => _mapStyle = style);
+      _alarmSetLedger = await AlarmSetLedgerStore.load();
       var alarms = await _repository.loadAll();
       final sets = await _readAlarmSets();
       alarms = await _syncEnabledAlarmSetSchedules(alarms, sets);
@@ -239,7 +243,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<List<AlarmSet>> _readAlarmSets() async {
     final path = await _nativeBridge.alarmSetsDirectory();
     if (path == null || path.isEmpty) return const [];
-    return AlarmSetFolder(Directory(path)).load();
+    final directory = Directory(path);
+    await BundledAlarmSets.installInto(directory);
+    return AlarmSetFolder(directory).load();
   }
 
   /// Re-read the alarm-sets folder and bring enabled sets in line with the files.
@@ -314,7 +320,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   /// Refresh schedules on sets that are already fully on. Does not create
-  /// places — turn the set on again for those.
+  /// places — turn the set on again for those. An alarm the user has changed
+  /// is left as they saved it.
   Future<List<LocationAlarm>> _syncEnabledAlarmSetSchedules(
     List<LocationAlarm> alarms,
     List<AlarmSet> sets,
@@ -323,11 +330,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final touched = <LocationAlarm>[];
     for (final set in sets) {
       if (!AlarmSetService.isEnabled(next, set)) continue;
-      final change = AlarmSetService.refreshSchedules(next, set);
+      final change = AlarmSetService.refreshSchedules(
+        next,
+        set,
+        ledger: _alarmSetLedger,
+      );
       if (change.updated.isEmpty) continue;
       next = change.alarms;
       touched.addAll(change.updated);
     }
+    await AlarmSetLedgerStore.save(_alarmSetLedger);
     if (touched.isEmpty) return alarms;
 
     for (final alarm in touched) {
@@ -611,7 +623,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _alarms,
         set,
         newId: () => '${base}_${seq++}',
+        ledger: _alarmSetLedger,
       );
+      await AlarmSetLedgerStore.save(_alarmSetLedger);
       if (change.added.isEmpty && change.updated.isEmpty) {
         _notify('$title already on');
         return true;
@@ -646,7 +660,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return true;
     }
 
-    final change = AlarmSetService.disable(_alarms, set);
+    final change = AlarmSetService.disable(
+      _alarms,
+      set,
+      ledger: _alarmSetLedger,
+    );
+    await AlarmSetLedgerStore.save(_alarmSetLedger);
     if (change.removed.isEmpty) {
       _notify('$title already off');
       return true;
