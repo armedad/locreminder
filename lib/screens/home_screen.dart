@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,8 +7,11 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../main.dart';
+import '../models/alarm_set.dart';
 import '../models/location_alarm.dart';
 import '../services/alarm_repository.dart';
+import '../services/alarm_set_folder.dart';
+import '../services/alarm_set_service.dart';
 import '../services/native_bridge.dart';
 import '../services/offline_maps.dart';
 import '../services/share_resolver.dart';
@@ -89,6 +93,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Same opening radius as the location picker.
   static const _sharedRadiusMeters = 500.0;
 
+  /// JSON alarm sets found on disk. Not compiled into the app.
+  List<AlarmSet> _alarmSets = const [];
+
   @override
   void initState() {
     super.initState();
@@ -110,6 +117,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _reloadAlarmSets();
       _reconcileTriggeredAlarms();
       _refreshRingingState();
       _refreshPermissions();
@@ -157,7 +165,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       final style = await MapStyleStore.load();
       if (mounted) setState(() => _mapStyle = style);
-      final alarms = await _repository.loadAll();
+      var alarms = await _repository.loadAll();
+      final sets = await _readAlarmSets();
+      alarms = await _syncEnabledAlarmSetSchedules(alarms, sets);
+      if (mounted) setState(() => _alarmSets = sets);
       if (mounted) setState(() => _alarms = alarms);
       await _reconcileTriggeredAlarms();
       await _refreshRingingState();
@@ -221,6 +232,69 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       createdAt: DateTime.now(),
     );
     await _persistAlarm(alarm);
+  }
+
+  Future<List<AlarmSet>> _readAlarmSets() async {
+    final path = await _nativeBridge.alarmSetsDirectory();
+    if (path == null || path.isEmpty) return const [];
+    return AlarmSetFolder(Directory(path)).load();
+  }
+
+  /// Re-read the alarm-sets folder and bring enabled sets in line with the files.
+  Future<void> _reloadAlarmSets() async {
+    final sets = await _readAlarmSets();
+    if (!mounted) return;
+    final alarms = await _syncEnabledAlarmSetSchedules(_alarms, sets);
+    if (!mounted) return;
+    setState(() {
+      _alarmSets = sets;
+      _alarms = alarms;
+    });
+  }
+
+  Future<void> _importAlarmSet() async {
+    final path = await _nativeBridge.importAlarmSet();
+    if (path == null || !mounted) return;
+    final file = File(path);
+    final id = path.split(RegExp(r'[\\/]')).last.replaceAll(
+          RegExp(r'\.json$', caseSensitive: false),
+          '',
+        );
+    final set = AlarmSet.parseJson(await file.readAsString(), id: id);
+    if (set == null) {
+      if (await file.exists()) await file.delete();
+      if (mounted) _notify('That file is not an alarm set');
+      return;
+    }
+    await _reloadAlarmSets();
+    if (mounted) _notify('Imported ${set.title}');
+  }
+
+  /// Refresh schedules on sets that are already fully on. Does not create
+  /// places — turn the set on again for those.
+  Future<List<LocationAlarm>> _syncEnabledAlarmSetSchedules(
+    List<LocationAlarm> alarms,
+    List<AlarmSet> sets,
+  ) async {
+    var next = alarms;
+    final touched = <LocationAlarm>[];
+    for (final set in sets) {
+      if (!AlarmSetService.isEnabled(next, set)) continue;
+      final change = AlarmSetService.refreshSchedules(next, set);
+      if (change.updated.isEmpty) continue;
+      next = change.alarms;
+      touched.addAll(change.updated);
+    }
+    if (touched.isEmpty) return alarms;
+
+    for (final alarm in touched) {
+      if (!alarm.isActive) continue;
+      try {
+        await _nativeBridge.addAlarm(alarm);
+      } on PlatformException catch (_) {}
+    }
+    await _repository.saveAll(next);
+    return next;
   }
 
   Future<void> _refreshPermissions() async {
@@ -482,6 +556,71 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _notify('Could not set alarm: ${e.message ?? e.code}', seconds: 5);
       return false;
     }
+  }
+
+  /// Turns one JSON alarm set on or off from the drawer.
+  Future<bool> _toggleAlarmSet(AlarmSet set, bool enable) async {
+    final title = set.title;
+    if (enable) {
+      var seq = 0;
+      final base = DateTime.now().microsecondsSinceEpoch;
+      final change = AlarmSetService.enable(
+        _alarms,
+        set,
+        newId: () => '${base}_${seq++}',
+      );
+      if (change.added.isEmpty && change.updated.isEmpty) {
+        _notify('$title already on');
+        return true;
+      }
+
+      final registered = <LocationAlarm>[];
+      for (final alarm in [...change.added, ...change.updated]) {
+        final ok = await _register(alarm);
+        if (!ok) {
+          for (final done in registered) {
+            try {
+              await _nativeBridge.removeAlarm(done.id);
+            } on PlatformException catch (_) {}
+          }
+          return false;
+        }
+        registered.add(alarm);
+      }
+      if (!mounted) return false;
+
+      setState(() => _alarms = change.alarms);
+      await _repository.saveAll(_alarms);
+      await _syncLocationWatch();
+      for (final alarm in change.added) {
+        unawaited(_saveOfflineArea(alarm));
+      }
+      final parts = <String>[
+        if (change.added.isNotEmpty) 'Added ${change.added.length}',
+        if (change.updated.isNotEmpty) 'updated ${change.updated.length}',
+      ];
+      _notify('${parts.join(', ')} $title');
+      return true;
+    }
+
+    final change = AlarmSetService.disable(_alarms, set);
+    if (change.removed.isEmpty) {
+      _notify('$title already off');
+      return true;
+    }
+
+    for (final alarm in change.removed) {
+      try {
+        await _nativeBridge.removeAlarm(alarm.id);
+      } on PlatformException catch (_) {}
+    }
+    if (!mounted) return false;
+
+    setState(() => _alarms = change.alarms);
+    await _repository.saveAll(_alarms);
+    await _syncLocationWatch();
+    _notify('Removed ${change.removed.length} $title');
+    return true;
   }
 
   Future<void> _toggleAlarm(LocationAlarm alarm) async {
@@ -832,7 +971,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
 
     return Scaffold(
-      drawer: const AppDrawer(),
+      drawer: AppDrawer(
+        alarms: _alarms,
+        alarmSets: _alarmSets,
+        onAlarmSetToggle: _toggleAlarmSet,
+        onImportAlarmSet: _importAlarmSet,
+      ),
       body: Builder(
         builder: (context) => Stack(
           children: [

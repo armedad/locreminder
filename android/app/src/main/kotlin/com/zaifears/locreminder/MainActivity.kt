@@ -8,6 +8,7 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.location.LocationManager
 import androidx.core.content.ContextCompat
@@ -20,6 +21,7 @@ class MainActivity : FlutterActivity() {
 
     /** Held across the sound-picker activity result, then completed. */
     private var pendingSoundResult: MethodChannel.Result? = null
+    private var pendingAlarmSetResult: MethodChannel.Result? = null
     private var previewPlayer: android.media.MediaPlayer? = null
 
     /** Latest share the Flutter side has not saved yet. */
@@ -29,6 +31,7 @@ class MainActivity : FlutterActivity() {
     private companion object {
         const val REQUEST_PICK_RINGTONE = 8101
         const val REQUEST_PICK_AUDIO_FILE = 8102
+        const val REQUEST_PICK_ALARM_SET = 8103
 
         /**
          * How long to wait for a fresh fix before falling back to the cached
@@ -362,6 +365,8 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "isAlarmRinging" -> result.success(AlarmForegroundService.isRinging)
+                "alarmSetsDirectory" -> result.success(alarmSetsDir().absolutePath)
+                "importAlarmSet" -> startAlarmSetPicker(result)
                 "takeShare" -> {
                     val payload = pendingShare
                     pendingShare = null
@@ -428,6 +433,11 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
+        if (requestCode == REQUEST_PICK_ALARM_SET) {
+            finishAlarmSetPick(resultCode, data)
+            return
+        }
+
         if (requestCode != REQUEST_PICK_RINGTONE && requestCode != REQUEST_PICK_AUDIO_FILE) return
 
         val pending = pendingSoundResult ?: return
@@ -469,6 +479,79 @@ class MainActivity : FlutterActivity() {
         val name = AlarmSettings.displayNameFor(this, uri)
         AlarmSettings(this).setSound(uri, name)
         pending.success(mapOf("uri" to uri.toString(), "name" to name))
+    }
+
+    private fun alarmSetsDir(): File {
+        val base = getExternalFilesDir(null) ?: filesDir
+        return File(base, "alarm-sets").apply { mkdirs() }
+    }
+
+    private fun startAlarmSetPicker(result: MethodChannel.Result) {
+        if (pendingAlarmSetResult != null) {
+            result.error("PICKER_BUSY", "An alarm-set picker is already open", null)
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("application/json", "text/plain", "application/octet-stream"),
+            )
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            pendingAlarmSetResult = result
+            startActivityForResult(intent, REQUEST_PICK_ALARM_SET)
+        } catch (e: Exception) {
+            pendingAlarmSetResult = null
+            result.error("PICKER_UNAVAILABLE", e.message, null)
+        }
+    }
+
+    private fun finishAlarmSetPick(resultCode: Int, data: Intent?) {
+        val pending = pendingAlarmSetResult ?: return
+        pendingAlarmSetResult = null
+        if (resultCode != RESULT_OK) {
+            pending.success(null)
+            return
+        }
+        val uri = data?.data
+        if (uri == null) {
+            pending.success(null)
+            return
+        }
+        val saved = copyAlarmSet(uri)
+        if (saved == null) {
+            pending.error("IMPORT_FAILED", "Could not read that file", null)
+        } else {
+            pending.success(saved)
+        }
+    }
+
+    /** Copies a picked JSON file into [alarmSetsDir]. Returns the saved path. */
+    private fun copyAlarmSet(uri: Uri): String? {
+        val rawName = try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+                }
+        } catch (e: Exception) {
+            null
+        } ?: "alarm-set.json"
+        val cleaned = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val filename = if (cleaned.endsWith(".json", ignoreCase = true)) cleaned else "$cleaned.json"
+        val dest = File(alarmSetsDir(), filename)
+        return try {
+            contentResolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output -> input.copyTo(output) }
+            } ?: return null
+            dest.absolutePath
+        } catch (e: Exception) {
+            android.util.Log.w("MainActivity", "Could not copy alarm set $uri", e)
+            null
+        }
     }
 
     private fun playPreview() {
