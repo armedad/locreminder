@@ -11,6 +11,7 @@ import '../models/alarm_set.dart';
 import '../models/location_alarm.dart';
 import '../services/alarm_repository.dart';
 import '../services/alarm_set_folder.dart';
+import '../services/alarm_set_loader.dart';
 import '../services/alarm_set_service.dart';
 import '../services/native_bridge.dart';
 import '../services/offline_maps.dart';
@@ -20,6 +21,7 @@ import '../services/permission_service.dart';
 import '../services/unit_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_drawer.dart';
+import '../widgets/load_alarms_dialog.dart';
 import '../widgets/map_pin.dart';
 import '../widgets/map_tiles.dart';
 import '../widgets/offline_notice.dart';
@@ -250,6 +252,45 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _alarmSets = sets;
       _alarms = alarms;
     });
+  }
+
+  Future<void> _loadAlarms() async {
+    final choice = await showLoadAlarmsDialog(context);
+    if (choice == null || !mounted) return;
+    if (choice.fromFile) {
+      await _importAlarmSet();
+      return;
+    }
+    final uri = Uri.tryParse(choice.url!.trim());
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      _notify('Enter a web address for the alarm set');
+      return;
+    }
+    _notify('Loading alarm set…');
+    final body = await AlarmSetLoader().fetch(uri);
+    if (!mounted) return;
+    if (body == null) {
+      _notify('Could not download that alarm set');
+      return;
+    }
+    final dir = await _nativeBridge.alarmSetsDirectory();
+    if (dir == null || dir.isEmpty) {
+      _notify('Could not save that alarm set');
+      return;
+    }
+    final set = await AlarmSetFolder(Directory(dir)).install(
+      AlarmSetFolder.filenameForUrl(uri),
+      body,
+    );
+    if (!mounted) return;
+    if (set == null) {
+      _notify('That file is not an alarm set');
+      return;
+    }
+    await _reloadAlarmSets();
+    if (mounted) _notify('Loaded ${set.title}');
   }
 
   Future<void> _importAlarmSet() async {
@@ -977,7 +1018,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         alarms: _alarms,
         alarmSets: _alarmSets,
         onAlarmSetToggle: _toggleAlarmSet,
-        onImportAlarmSet: _importAlarmSet,
+        onLoadAlarms: _loadAlarms,
       ),
       body: Builder(
         builder: (context) => Stack(
