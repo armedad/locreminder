@@ -1,7 +1,7 @@
-import '../data/speed_camera_sets.dart';
+import '../models/alarm_set.dart';
 import '../models/location_alarm.dart';
 
-/// Result of enabling or disabling a predefined alarm set.
+/// Result of enabling or disabling an alarm set.
 class AlarmSetChange {
   const AlarmSetChange({
     required this.alarms,
@@ -13,48 +13,36 @@ class AlarmSetChange {
   final List<LocationAlarm> alarms;
   final List<LocationAlarm> added;
 
-  /// Existing catalog alarms whose schedule was brought back in line with
-  /// the set definition (school window vs 24/7).
+  /// Existing alarms whose pin or schedule was brought back in line with the file.
   final List<LocationAlarm> updated;
   final List<LocationAlarm> removed;
 
   int get changedCount => added.length + updated.length + removed.length;
 }
 
-/// Create / delete alarms for predefined sets by exact catalog label.
+/// Create or delete alarms for one [AlarmSet], matched by exact label.
 abstract final class AlarmSetService {
-  static final ActiveTimeWindow schoolWindow = ActiveTimeWindow(
-    startMinute: SpeedCameraSets.schoolWindowStartMinute,
-    endMinute: SpeedCameraSets.schoolWindowEndMinute,
-  );
-
-  /// True when every catalog label for [setId] is present (exact match).
-  static bool isEnabled(List<LocationAlarm> alarms, String setId) {
-    final labels = _labelsFor(setId);
-    if (labels.isEmpty) return false;
+  /// True when every place in [set] is present (exact label match).
+  static bool isEnabled(List<LocationAlarm> alarms, AlarmSet set) {
+    if (set.places.isEmpty) return false;
     final existing = alarms.map((a) => a.label).toSet();
-    return labels.every(existing.contains);
+    return set.places.every((place) => existing.contains(place.label));
   }
 
-  /// Refreshes schedule on existing exact catalog labels only (no creates).
-  static AlarmSetChange refreshSchedules(
-    List<LocationAlarm> alarms,
-    String setId,
-  ) {
-    final siteByLabel = {
-      for (final s in SpeedCameraSets.sitesFor(setId)) s.label: s,
-    };
+  /// Refreshes pin and schedule on existing exact labels. Does not create.
+  static AlarmSetChange refreshSchedules(List<LocationAlarm> alarms, AlarmSet set) {
+    final placeByLabel = {for (final place in set.places) place.label: place};
     final updated = <LocationAlarm>[];
     final next = <LocationAlarm>[];
 
     for (final alarm in alarms) {
-      final site = siteByLabel[alarm.label];
-      if (site == null) {
+      final place = placeByLabel[alarm.label];
+      if (place == null) {
         next.add(alarm);
         continue;
       }
-      final synced = _withCatalogSchedule(alarm, site);
-      if (_scheduleDiffers(alarm, synced)) {
+      final synced = _apply(alarm, place);
+      if (_differs(alarm, synced)) {
         updated.add(synced);
         next.add(synced);
       } else {
@@ -70,39 +58,36 @@ abstract final class AlarmSetService {
     );
   }
 
-  /// Adds missing catalog sites and refreshes schedule on existing exact
-  /// catalog labels (school = weekdays 7–17; corridor = Always, every day).
+  /// Adds missing places and refreshes ones already saved under the same label.
   static AlarmSetChange enable(
     List<LocationAlarm> alarms,
-    String setId, {
+    AlarmSet set, {
     DateTime? now,
     String Function()? newId,
   }) {
-    final refreshed = refreshSchedules(alarms, setId);
-    final sites = SpeedCameraSets.sitesFor(setId);
+    final refreshed = refreshSchedules(alarms, set);
     final existingLabels = refreshed.alarms.map((a) => a.label).toSet();
     final createdAt = now ?? DateTime.now();
-    final idFactory =
-        newId ?? () => DateTime.now().microsecondsSinceEpoch.toString();
+    final idFactory = newId ?? () => DateTime.now().microsecondsSinceEpoch.toString();
 
     final added = <LocationAlarm>[];
-    for (final site in sites) {
-      if (existingLabels.contains(site.label)) continue;
+    for (final place in set.places) {
+      if (existingLabels.contains(place.label)) continue;
       added.add(
-        _withCatalogSchedule(
+        _apply(
           LocationAlarm(
             id: idFactory(),
-            label: site.label,
-            latitude: site.latitude,
-            longitude: site.longitude,
-            radiusMeters: SpeedCameraSets.defaultRadiusMeters,
+            label: place.label,
+            latitude: place.latitude,
+            longitude: place.longitude,
+            radiusMeters: place.radiusMeters,
             isActive: true,
             createdAt: createdAt,
           ),
-          site,
+          place,
         ),
       );
-      existingLabels.add(site.label);
+      existingLabels.add(place.label);
     }
 
     return AlarmSetChange(
@@ -113,10 +98,10 @@ abstract final class AlarmSetService {
     );
   }
 
-  /// Removes alarms whose label exactly matches a catalog entry for [setId].
+  /// Removes alarms whose label exactly matches a place in [set].
   /// Renamed alarms are kept.
-  static AlarmSetChange disable(List<LocationAlarm> alarms, String setId) {
-    final labels = _labelsFor(setId);
+  static AlarmSetChange disable(List<LocationAlarm> alarms, AlarmSet set) {
+    final labels = set.places.map((place) => place.label).toSet();
     if (labels.isEmpty) {
       return AlarmSetChange(
         alarms: alarms,
@@ -144,44 +129,28 @@ abstract final class AlarmSetService {
     );
   }
 
-  static LocationAlarm _withCatalogSchedule(
-    LocationAlarm alarm,
-    SpeedCameraSite site,
-  ) {
-    // Keep exact catalog pins on the published camera sites (coords can move
-    // when the catalog is corrected).
-    if (site.isSchoolZone) {
-      return alarm.copyWith(
-        latitude: site.latitude,
-        longitude: site.longitude,
-        repeatDays: RepeatSchedule.weekdays,
-        everyEntry: true,
-        autoEndOnExit: true,
-        activeWindow: schoolWindow,
-        triggerOnEntry: 1,
-      );
-    }
+  static LocationAlarm _apply(LocationAlarm alarm, AlarmSetPlace place) {
     return alarm.copyWith(
-      latitude: site.latitude,
-      longitude: site.longitude,
-      repeatDays: RepeatSchedule.daily,
-      everyEntry: true,
-      autoEndOnExit: true,
-      clearActiveWindow: true,
+      latitude: place.latitude,
+      longitude: place.longitude,
+      radiusMeters: place.radiusMeters,
+      repeatDays: place.repeatDays,
+      everyEntry: place.everyEntry,
+      autoEndOnExit: place.autoEndOnExit,
+      activeWindow: place.activeWindow,
+      clearActiveWindow: place.activeWindow == null,
       triggerOnEntry: 1,
     );
   }
 
-  static bool _scheduleDiffers(LocationAlarm a, LocationAlarm b) =>
+  static bool _differs(LocationAlarm a, LocationAlarm b) =>
       a.latitude != b.latitude ||
       a.longitude != b.longitude ||
+      a.radiusMeters != b.radiusMeters ||
       a.everyEntry != b.everyEntry ||
       a.autoEndOnExit != b.autoEndOnExit ||
       a.triggerOnEntry != b.triggerOnEntry ||
       a.activeWindow != b.activeWindow ||
       a.repeatDays.length != b.repeatDays.length ||
       !a.repeatDays.containsAll(b.repeatDays);
-
-  static Set<String> _labelsFor(String setId) =>
-      SpeedCameraSets.sitesFor(setId).map((s) => s.label).toSet();
 }

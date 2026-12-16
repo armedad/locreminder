@@ -217,6 +217,19 @@ class NativeBridge {
     return _channel.invokeMethod<void>('stopAlarm');
   }
 
+  /// Directory where JSON alarm sets are read from. Null off Android.
+  Future<String?> alarmSetsDirectory() async {
+    final path = await _channel.invokeMethod<String>('alarmSetsDirectory');
+    if (path == null || path.isEmpty) return null;
+    return path;
+  }
+
+  /// Lets the user pick a JSON file and copies it into the alarm-sets folder.
+  /// Returns the saved path, or null if they cancel.
+  Future<String?> importAlarmSet() {
+    return _channel.invokeMethod<String>('importAlarmSet');
+  }
+
   /// Share that launched or was delivered to the app, then forgotten.
   ///
   /// Keys: `text`, `subject`, `data`. Null when nothing is waiting.

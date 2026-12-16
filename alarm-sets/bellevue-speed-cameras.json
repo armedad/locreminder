@@ -1,0 +1,70 @@
+{
+  "title": "Bellevue speed cameras",
+  "radiusMeters": 300,
+  "everyEntry": true,
+  "repeatDays": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "autoEndOnExit": true,
+  "places": [
+    {
+      "label": "Bellevue speed: 148th Ave NE",
+      "latitude": 47.6205,
+      "longitude": -122.1429
+    },
+    {
+      "label": "Bellevue speed: NE 8th St",
+      "latitude": 47.6173,
+      "longitude": -122.1182
+    },
+    {
+      "label": "Bellevue speed: Forest Dr SE near SE 60th",
+      "latitude": 47.5498,
+      "longitude": -122.1545
+    },
+    {
+      "label": "Bellevue speed: Forest Dr SE near Coal Creek",
+      "latitude": 47.5598,
+      "longitude": -122.1688
+    },
+    {
+      "label": "Bellevue speed: Bellevue Way SE P&R",
+      "latitude": 47.5858,
+      "longitude": -122.1914
+    },
+    {
+      "label": "Bellevue speed: Coal Creek Pkwy SE",
+      "latitude": 47.5555,
+      "longitude": -122.1695
+    },
+    {
+      "label": "Bellevue speed: 116th Ave NE",
+      "latitude": 47.6285,
+      "longitude": -122.1838
+    },
+    {
+      "label": "Bellevue school: Stevenson/Odle NE 8th",
+      "latitude": 47.61702,
+      "longitude": -122.14907,
+      "schoolZone": true
+    },
+    {
+      "label": "Bellevue school: Lake Hills SE 8th",
+      "latitude": 47.60272,
+      "longitude": -122.14914,
+      "schoolZone": true
+    },
+    {
+      "label": "Bellevue school: Sunset W Lake Sammamish",
+      "latitude": 47.57028,
+      "longitude": -122.1004,
+      "schoolZone": true
+    }
+  ]
+}

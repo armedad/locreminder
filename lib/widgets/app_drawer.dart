@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../data/speed_camera_sets.dart';
 import '../l10n/strings.g.dart';
+import '../models/alarm_set.dart';
 import '../models/location_alarm.dart';
 import '../screens/about_screen.dart';
 import '../screens/reliability_screen.dart';
@@ -12,14 +12,22 @@ class AppDrawer extends StatelessWidget {
   const AppDrawer({
     super.key,
     this.alarms = const [],
+    this.alarmSets = const [],
     this.onAlarmSetToggle,
+    this.onImportAlarmSet,
   });
 
   final List<LocationAlarm> alarms;
 
+  /// Sets discovered as JSON files. Empty until the user adds one.
+  final List<AlarmSet> alarmSets;
+
   /// Called when a set switch flips. Return true if the change stuck so the
   /// drawer can keep the new state; false leaves the switch where it was.
-  final Future<bool> Function(String setId, bool enable)? onAlarmSetToggle;
+  final Future<bool> Function(AlarmSet set, bool enable)? onAlarmSetToggle;
+
+  /// Copies a JSON file into the alarm-sets folder.
+  final Future<void> Function()? onImportAlarmSet;
 
   @override
   Widget build(BuildContext context) {
@@ -118,21 +126,38 @@ class AppDrawer extends StatelessWidget {
                     ),
               ),
             ),
-            _AlarmSetSwitch(
-              setId: SpeedCameraSets.bellevueId,
-              title: SpeedCameraSets.titleFor(SpeedCameraSets.bellevueId),
-              subtitle: '${SpeedCameraSets.bellevue.length} cameras · 300 m',
-              alarms: alarms,
-              onToggle: onAlarmSetToggle,
+            Expanded(
+              child: ListView(
+                padding: EdgeInsets.zero,
+                children: [
+                  if (alarmSets.isEmpty)
+                    ListTile(
+                      title: const Text('No alarm sets'),
+                      subtitle: const Text(
+                        'Import a JSON file of places. It is not built into the app.',
+                      ),
+                      enabled: false,
+                    ),
+                  for (final set in alarmSets)
+                    _AlarmSetSwitch(
+                      set: set,
+                      alarms: alarms,
+                      onToggle: onAlarmSetToggle,
+                    ),
+                  ListTile(
+                    leading: Icon(Icons.file_open_outlined, color: scheme.primary),
+                    title: const Text('Import alarm set'),
+                    subtitle: const Text('JSON file of places'),
+                    onTap: onImportAlarmSet == null
+                        ? null
+                        : () {
+                            Navigator.of(context).pop();
+                            onImportAlarmSet!();
+                          },
+                  ),
+                ],
+              ),
             ),
-            _AlarmSetSwitch(
-              setId: SpeedCameraSets.seattleId,
-              title: SpeedCameraSets.titleFor(SpeedCameraSets.seattleId),
-              subtitle: '${SpeedCameraSets.seattle.length} cameras · 300 m',
-              alarms: alarms,
-              onToggle: onAlarmSetToggle,
-            ),
-            const Spacer(),
             Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
@@ -151,18 +176,14 @@ class AppDrawer extends StatelessWidget {
 
 class _AlarmSetSwitch extends StatefulWidget {
   const _AlarmSetSwitch({
-    required this.setId,
-    required this.title,
-    required this.subtitle,
+    required this.set,
     required this.alarms,
     required this.onToggle,
   });
 
-  final String setId;
-  final String title;
-  final String subtitle;
+  final AlarmSet set;
   final List<LocationAlarm> alarms;
-  final Future<bool> Function(String setId, bool enable)? onToggle;
+  final Future<bool> Function(AlarmSet set, bool enable)? onToggle;
 
   @override
   State<_AlarmSetSwitch> createState() => _AlarmSetSwitchState();
@@ -173,23 +194,27 @@ class _AlarmSetSwitchState extends State<_AlarmSetSwitch> {
 
   @override
   Widget build(BuildContext context) {
-    final enabled = AlarmSetService.isEnabled(widget.alarms, widget.setId);
+    final set = widget.set;
+    final enabled = AlarmSetService.isEnabled(widget.alarms, set);
+    final radii = set.places.map((place) => place.radiusMeters).toSet();
+    final radius = radii.length == 1 ? ' · ${radii.single.round()} m' : '';
+    final count = set.places.length == 1 ? '1 place' : '${set.places.length} places';
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: SwitchListTile(
         secondary: Icon(
-          Icons.speed_outlined,
+          Icons.layers_outlined,
           color: Theme.of(context).colorScheme.primary,
         ),
-        title: Text(widget.title),
-        subtitle: Text(widget.subtitle),
+        title: Text(set.title),
+        subtitle: Text('$count$radius'),
         value: enabled,
         onChanged: (_busy || widget.onToggle == null)
             ? null
             : (value) async {
                 setState(() => _busy = true);
                 try {
-                  await widget.onToggle!(widget.setId, value);
+                  await widget.onToggle!(set, value);
                 } finally {
                   if (mounted) setState(() => _busy = false);
                 }
