@@ -164,6 +164,88 @@ enum AlertMode {
   }
 }
 
+/// How long a full-screen alarm rings before it stops on its own.
+///
+/// [useDefault] is per-alarm only: follow Settings → Alarm length. Global
+/// settings never store [useDefault]; they use a concrete value (initially
+/// [seconds10]).
+enum AlarmLength {
+  useDefault('default', 'Default'),
+  seconds5('5', '5 seconds'),
+  seconds10('10', '10 seconds'),
+  seconds15('15', '15 seconds'),
+  seconds30('30', '30 seconds'),
+  geofence('geofence', 'Geofence'),
+  indefinite('indefinite', 'Indefinite');
+
+  const AlarmLength(this.value, this.label);
+
+  final String value;
+  final String label;
+
+  /// Concrete lengths shown in Settings (excludes [useDefault]).
+  static const List<AlarmLength> globalOptions = [
+    seconds5,
+    seconds10,
+    seconds15,
+    seconds30,
+    geofence,
+    indefinite,
+  ];
+
+  /// Per-alarm picker: [useDefault] first, then the concrete options.
+  static const List<AlarmLength> perAlarmOptions = [
+    useDefault,
+    seconds5,
+    seconds10,
+    seconds15,
+    seconds30,
+    geofence,
+    indefinite,
+  ];
+
+  static AlarmLength fromValue(String? raw) {
+    for (final option in AlarmLength.values) {
+      if (option.value == raw) return option;
+    }
+    // Absent / unknown on an alarm → follow the global setting.
+    return AlarmLength.useDefault;
+  }
+
+  /// Global settings never accept [useDefault]; unknown falls back to 10s.
+  static AlarmLength fromGlobalValue(String? raw) {
+    for (final option in globalOptions) {
+      if (option.value == raw) return option;
+    }
+    return AlarmLength.seconds10;
+  }
+
+  bool get isTimed => switch (this) {
+        AlarmLength.seconds5 ||
+        AlarmLength.seconds10 ||
+        AlarmLength.seconds15 ||
+        AlarmLength.seconds30 =>
+          true,
+        AlarmLength.useDefault ||
+        AlarmLength.geofence ||
+        AlarmLength.indefinite =>
+          false,
+      };
+
+  String get subtitle => switch (this) {
+        AlarmLength.useDefault => 'Uses the Alarm length from Settings.',
+        AlarmLength.seconds5 ||
+        AlarmLength.seconds10 ||
+        AlarmLength.seconds15 ||
+        AlarmLength.seconds30 =>
+          'Stops after $label, or sooner if you press Stop.',
+        AlarmLength.geofence =>
+          'Rings until you leave the area, or press Stop.',
+        AlarmLength.indefinite =>
+          'Rings until you press Stop. Leaving the area does not end it.',
+      };
+}
+
 class LocationAlarm {
   const LocationAlarm({
     required this.id,
@@ -180,6 +262,7 @@ class LocationAlarm {
     this.activeWindow,
     this.triggerOnEntry = 1,
     this.autoEndOnExit = false,
+    this.alarmLength = AlarmLength.useDefault,
   });
 
   final String id;
@@ -217,6 +300,9 @@ class LocationAlarm {
   /// alarm or clears the arrival notification once the user leaves the area.
   /// Ignored for [TriggerType.exit] alarms.
   final bool autoEndOnExit;
+
+  /// Full-screen ring cut-off. [AlarmLength.useDefault] follows Settings.
+  final AlarmLength alarmLength;
 
   bool get repeats => everyEntry || repeatDays.isNotEmpty;
   bool get isNotificationOnly => alertMode == AlertMode.notification;
@@ -259,6 +345,7 @@ class LocationAlarm {
     bool clearActiveWindow = false,
     int? triggerOnEntry,
     bool? autoEndOnExit,
+    AlarmLength? alarmLength,
   }) {
     final nextEveryEntry = everyEntry ?? this.everyEntry;
     final nextTriggerType = triggerType ?? this.triggerType;
@@ -284,6 +371,7 @@ class LocationAlarm {
       activeWindow: clearActiveWindow ? null : (activeWindow ?? this.activeWindow),
       triggerOnEntry: nextTriggerOnEntry,
       autoEndOnExit: nextAutoEnd,
+      alarmLength: alarmLength ?? this.alarmLength,
     );
   }
 
@@ -308,6 +396,7 @@ class LocationAlarm {
         if (!everyEntry && !isExitTrigger && triggerOnEntry > 1)
           'triggerOnEntry': triggerOnEntry,
         if (effectiveAutoEndOnExit) 'autoEndOnExit': true,
+        if (alarmLength != AlarmLength.useDefault) 'alarmLength': alarmLength.value,
       };
 
   factory LocationAlarm.fromJson(Map<String, dynamic> json) {
@@ -340,6 +429,7 @@ class LocationAlarm {
           ? 1
           : sanitizeTriggerOnEntry((json['triggerOnEntry'] as num?)?.toInt()),
       autoEndOnExit: autoEndOnExit,
+      alarmLength: AlarmLength.fromValue(json['alarmLength'] as String?),
     );
   }
 }

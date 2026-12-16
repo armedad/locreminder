@@ -31,6 +31,7 @@ class PickedLocation {
     this.activeWindow,
     this.triggerOnEntry = 1,
     this.autoEndOnExit = false,
+    this.alarmLength = AlarmLength.useDefault,
   });
 
   final String label;
@@ -58,6 +59,9 @@ class PickedLocation {
 
   /// Opt-in (default false): stop the ringing alarm when leaving the area.
   final bool autoEndOnExit;
+
+  /// Full-screen ring cut-off. See [LocationAlarm.alarmLength].
+  final AlarmLength alarmLength;
 }
 
 /// Full-screen destination picker: search by name, or drag the map under a
@@ -131,6 +135,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen>
   ActiveTimeWindow? _activeWindow;
   int _triggerOnEntry = 1;
   bool _autoEndOnExit = false;
+  AlarmLength _alarmLength = AlarmLength.useDefault;
   MapStyle _mapStyle = MapStyle.standard;
 
   late LatLng _center = widget.initialCenter;
@@ -204,6 +209,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen>
           ? 1
           : alarm.triggerOnEntry;
       _autoEndOnExit = alarm.effectiveAutoEndOnExit;
+      _alarmLength = alarm.alarmLength;
       _chosenName = alarm.label;
     }
     _resolveAddress();
@@ -533,6 +539,9 @@ class _LocationPickerScreenState extends State<LocationPickerScreen>
             (_everyEntry || _triggerType == TriggerType.exit) ? 1 : _triggerOnEntry,
         autoEndOnExit:
             _triggerType == TriggerType.arrive && _autoEndOnExit,
+        alarmLength: _alertMode == AlertMode.alarm
+            ? _alarmLength
+            : AlarmLength.useDefault,
       ),
     );
   }
@@ -1094,7 +1103,9 @@ class _LocationPickerScreenState extends State<LocationPickerScreen>
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  isNotify ? 'Notification only' : 'Full-screen alarm',
+                  isNotify
+                      ? 'Notification only'
+                      : 'Full-screen alarm · ${_alarmLength.label}',
                   textAlign: TextAlign.end,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -1141,9 +1152,15 @@ class _LocationPickerScreenState extends State<LocationPickerScreen>
 
   Future<void> _pickAlertMode() async {
     _searchFocus.unfocus();
-    final picked = await showAlertModeSheet(context, _alertMode);
+    final picked = await showAlertModeSheet(
+      context,
+      AlertSelection(alertMode: _alertMode, alarmLength: _alarmLength),
+    );
     if (picked == null || !mounted) return;
-    setState(() => _alertMode = picked);
+    setState(() {
+      _alertMode = picked.alertMode;
+      _alarmLength = picked.alarmLength;
+    });
   }
 
   Future<void> _pickCustomRadius(DistanceUnit unit) async {

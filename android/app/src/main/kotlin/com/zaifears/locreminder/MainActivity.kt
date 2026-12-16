@@ -108,6 +108,9 @@ class MainActivity : FlutterActivity() {
                     val autoEndOnExit =
                         triggerType == AlarmEntry.TRIGGER_TYPE_ARRIVE &&
                             (call.argument<Boolean>("autoEndOnExit") ?: false)
+                    val alarmLength = AlarmEntry.sanitizeAlarmLength(
+                        call.argument<String>("alarmLength"),
+                    )
                     if (id == null || lat == null || lng == null || radius == null) {
                         result.error("INVALID_ARGS", "id, latitude, longitude and radius are required", null)
                     } else {
@@ -147,6 +150,7 @@ class MainActivity : FlutterActivity() {
                                 activeEndMinute = activeEndMinute,
                                 triggerOnEntry = triggerOnEntry,
                                 autoEndOnExit = autoEndOnExit,
+                                alarmLength = alarmLength,
                             ),
                         )
                         result.success(true)
@@ -313,8 +317,18 @@ class MainActivity : FlutterActivity() {
                             "uri" to settings.soundUri()?.toString(),
                             "name" to settings.soundName(),
                             "vibrate" to settings.vibrationEnabled(),
+                            "alarmLength" to settings.alarmLength(),
                         ),
                     )
+                }
+                "setAlarmLength" -> {
+                    val length = call.argument<String>("length")
+                    if (length == null) {
+                        result.error("INVALID_ARGS", "length is required", null)
+                    } else {
+                        AlarmSettings(this).setAlarmLength(length)
+                        result.success(true)
+                    }
                 }
                 "pickAlarmRingtone" -> startSoundPicker(result, ringtonePicker(), REQUEST_PICK_RINGTONE)
                 "pickAlarmAudioFile" -> startSoundPicker(result, audioFilePicker(), REQUEST_PICK_AUDIO_FILE)

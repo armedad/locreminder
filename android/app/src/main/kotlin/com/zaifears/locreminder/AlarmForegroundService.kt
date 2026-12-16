@@ -90,6 +90,7 @@ class AlarmForegroundService : Service() {
         if (isRinging) {
             Log.i(TAG, "Already ringing; folding in $label")
             if (label !in ringingLabels) ringingLabels.add(label)
+            rememberAlarmLength(alarmId)
             if (alarmId.isNotEmpty()) ringingAlarmIds.add(alarmId)
             consumeAlarm(alarmId)
             promoteToForeground(ringingLabel(), alarmId, currentRingIsExit)
@@ -105,7 +106,9 @@ class AlarmForegroundService : Service() {
         currentRingIsExit = isExit
         ringingLabels.clear()
         ringingAlarmIds.clear()
+        ringingTimedMillis.clear()
         ringingLabels.add(label)
+        rememberAlarmLength(alarmId)
         if (alarmId.isNotEmpty()) ringingAlarmIds.add(alarmId)
 
         NotificationHelper.ensureAlarmChannel(this)
@@ -114,6 +117,7 @@ class AlarmForegroundService : Service() {
             currentRingIsExit = false
             ringingLabels.clear()
             ringingAlarmIds.clear()
+            ringingTimedMillis.clear()
             NotificationHelper.postFallbackAlarmNotification(this, label, isExit = isExit)
             consumeAlarm(alarmId)
             stopSelf()
@@ -141,16 +145,35 @@ class AlarmForegroundService : Service() {
     }
 
     /**
-     * An unattended alarm must not ring forever — if the user misses it
-     * entirely it would drain the battery flat. Ten minutes matches the
-     * wake lock's own timeout.
+     * Schedules a timed cut-off from the shortest per-alarm Alarm length among
+     * ringing IDs (5 / 10 / 15 / 30 seconds). Geofence and indefinite leave
+     * the timer off — those modes end on leave or only when Stop is pressed.
      */
     private fun scheduleAutoStop() {
+        autoStopRunnable?.let { handler.removeCallbacks(it) }
+        autoStopRunnable = null
+        val millis = ringingAlarmLengthMillis() ?: return
         autoStopRunnable = Runnable {
-            Log.i(TAG, "Auto-stopping alarm after $AUTO_STOP_MILLIS ms")
+            Log.i(TAG, "Auto-stopping alarm after $millis ms (alarm length)")
             stopAlarm()
-        }.also { handler.postDelayed(it, AUTO_STOP_MILLIS) }
+        }.also { handler.postDelayed(it, millis) }
     }
+
+    /**
+     * Captures this alarm's timed cut-off before [consumeAlarm] may delete the
+     * store entry (one-shots). Resolves per-alarm Default against Settings.
+     * Untimed lengths leave no map entry.
+     */
+    private fun rememberAlarmLength(alarmId: String) {
+        if (alarmId.isEmpty()) return
+        val settings = AlarmSettings(this)
+        val timed = AlarmStore(this).getById(alarmId)?.alarmLengthMillis(settings) ?: return
+        ringingTimedMillis[alarmId] = timed
+    }
+
+    /** Shortest timed length among alarms currently folded into this ring. */
+    private fun ringingAlarmLengthMillis(): Long? =
+        ringingTimedMillis.values.minOrNull()
 
     /**
      * Retires a one-shot alarm so re-entering cannot re-fire it.
@@ -193,6 +216,7 @@ class AlarmForegroundService : Service() {
         currentRingIsExit = false
         ringingLabels.clear()
         ringingAlarmIds.clear()
+        ringingTimedMillis.clear()
         sendBroadcast(Intent(ACTION_STOPPED).setPackage(packageName))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -231,10 +255,18 @@ class AlarmForegroundService : Service() {
     private fun acquireWakeLock() {
         wakeLock?.let { if (it.isHeld) it.release() }
         val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val timed = ringingAlarmLengthMillis()
+        // Timed rings only need a short lock. Geofence / indefinite may run
+        // much longer — hold for an hour and refresh if another arrival folds in.
+        val timeout = if (timed != null) {
+            maxOf(timed + 30_000L, 2 * 60 * 1000L)
+        } else {
+            60 * 60 * 1000L
+        }
         wakeLock = powerManager.newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
             "locreminder:AlarmWakeLock",
-        ).apply { acquire(10 * 60 * 1000L) }
+        ).apply { acquire(timeout) }
     }
 
     private fun playAlarmSound() {
@@ -507,12 +539,14 @@ class AlarmForegroundService : Service() {
         const val EXTRA_LABEL = "extra_label"
         const val EXTRA_IS_EXIT = "extra_is_exit"
         private const val NOTIFICATION_ID = 4201
-        private const val AUTO_STOP_MILLIS = 10 * 60 * 1000L
 
         var isRinging: Boolean = false
             private set
 
         private val ringingAlarmIds = mutableSetOf<String>()
+
+        /** Timed auto-stop millis per ringing alarm id (captured before consume). */
+        private val ringingTimedMillis = mutableMapOf<String, Long>()
 
         fun isRingingAlarm(alarmId: String): Boolean =
             isRinging && alarmId.isNotEmpty() && alarmId in ringingAlarmIds
@@ -524,6 +558,7 @@ class AlarmForegroundService : Service() {
         fun stopIfRingingAlarm(context: Context, alarmId: String) {
             if (!isRingingAlarm(alarmId)) return
             ringingAlarmIds.remove(alarmId)
+            ringingTimedMillis.remove(alarmId)
             if (ringingAlarmIds.isNotEmpty()) {
                 Log.i(TAG, "Cleared $alarmId on exit; other alarms still ringing")
                 return
