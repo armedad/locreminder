@@ -14,13 +14,15 @@ class AppDrawer extends StatelessWidget {
     this.alarms = const [],
     this.alarmSets = const [],
     this.onAlarmSetToggle,
-    this.onImportAlarmSet,
+    this.onLoadAlarms,
   });
 
   final List<LocationAlarm> alarms;
   final List<AlarmSet> alarmSets;
   final Future<bool> Function(AlarmSet set, bool enable)? onAlarmSetToggle;
-  final Future<void> Function()? onImportAlarmSet;
+
+  /// Opens Load Alarms: a URL or a local JSON file, saved into the alarm-sets folder.
+  final Future<void> Function()? onLoadAlarms;
 
   @override
   Widget build(BuildContext context) {
@@ -66,6 +68,21 @@ class AppDrawer extends StatelessWidget {
             ),
             const Divider(height: 1),
             const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: ListTile(
+                iconColor: scheme.primary,
+                leading: const Icon(Icons.download_outlined),
+                title: const Text('Load Alarms'),
+                subtitle: const Text('Web address or JSON file'),
+                onTap: onLoadAlarms == null
+                    ? null
+                    : () {
+                        Navigator.of(context).pop();
+                        onLoadAlarms!();
+                      },
+              ),
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: ListTile(
@@ -127,7 +144,7 @@ class AppDrawer extends StatelessWidget {
                     const ListTile(
                       title: Text('No alarm sets'),
                       subtitle: Text(
-                        'Import a JSON file of places. It is not built into the app.',
+                        'Use Load Alarms to add a JSON file or web address.',
                       ),
                       enabled: false,
                     ),
@@ -137,17 +154,6 @@ class AppDrawer extends StatelessWidget {
                       alarms: alarms,
                       onToggle: onAlarmSetToggle,
                     ),
-                  ListTile(
-                    leading: Icon(Icons.file_open_outlined, color: scheme.primary),
-                    title: const Text('Import alarm set'),
-                    subtitle: const Text('JSON file of places'),
-                    onTap: onImportAlarmSet == null
-                        ? null
-                        : () {
-                            Navigator.of(context).pop();
-                            onImportAlarmSet!();
-                          },
-                  ),
                 ],
               ),
             ),

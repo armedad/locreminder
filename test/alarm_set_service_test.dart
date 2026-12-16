@@ -1,9 +1,12 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:locreminder/models/alarm_set.dart';
 import 'package:locreminder/models/location_alarm.dart';
 import 'package:locreminder/services/alarm_set_folder.dart';
+import 'package:locreminder/services/alarm_set_loader.dart';
 import 'package:locreminder/services/alarm_set_service.dart';
 
 AlarmSet _parse(String source, {String id = 'sample'}) {
@@ -168,6 +171,47 @@ void main() {
       expect(sets, hasLength(1));
       expect(sets.single.id, 'beta');
       expect(sets.single.title, 'Bellevue speed cameras');
+    });
+
+    test('install writes a valid set and refuses a bad one', () async {
+      final dir = await Directory.systemTemp.createTemp('alarm-sets');
+      addTearDown(() => dir.delete(recursive: true));
+      final folder = AlarmSetFolder(dir);
+      final saved = await folder.install('My Places.json', _bellevue);
+      expect(saved?.title, 'Bellevue speed cameras');
+      expect(File('${dir.path}/My_Places.json').existsSync(), isTrue);
+      expect(await folder.install('nope.json', '{}'), isNull);
+      expect(File('${dir.path}/nope.json').existsSync(), isFalse);
+    });
+
+    test('filenameForUrl uses the last path segment', () {
+      expect(
+        AlarmSetFolder.filenameForUrl(Uri.parse('https://example.com/sets/bellevue.json')),
+        'bellevue.json',
+      );
+      expect(
+        AlarmSetFolder.filenameForUrl(Uri.parse('https://example.com/sets/bellevue')),
+        'bellevue.json',
+      );
+      expect(
+        AlarmSetFolder.filenameForUrl(Uri.parse('https://example.com/')),
+        'alarm-set.json',
+      );
+    });
+  });
+
+  group('AlarmSetLoader', () {
+    test('fetch returns a successful body and rejects other schemes', () async {
+      final loader = AlarmSetLoader(
+        httpClient: MockClient((request) async {
+          return http.Response(_bellevue, 200);
+        }),
+      );
+      expect(
+        await loader.fetch(Uri.parse('https://example.com/places.json')),
+        _bellevue,
+      );
+      expect(await loader.fetch(Uri.parse('file:///tmp/places.json')), isNull);
     });
   });
 
