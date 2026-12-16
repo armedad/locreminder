@@ -22,6 +22,10 @@ class MainActivity : FlutterActivity() {
     private var pendingSoundResult: MethodChannel.Result? = null
     private var previewPlayer: android.media.MediaPlayer? = null
 
+    /** Latest share the Flutter side has not saved yet. */
+    private var pendingShare: Map<String, String?>? = null
+    private var alarmChannel: MethodChannel? = null
+
     private companion object {
         const val REQUEST_PICK_RINGTONE = 8101
         const val REQUEST_PICK_AUDIO_FILE = 8102
@@ -34,8 +38,31 @@ class MainActivity : FlutterActivity() {
         const val FRESH_FIX_TIMEOUT_MILLIS = 8_000L
     }
 
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        captureShare(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val payload = extractShare(intent) ?: return
+        pendingShare = payload
+        val channel = alarmChannel ?: return
+        channel.invokeMethod("shared", payload, object : MethodChannel.Result {
+            override fun success(result: Any?) {
+                if (pendingShare == payload) pendingShare = null
+            }
+
+            override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {}
+
+            override fun notImplemented() {}
+        })
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        captureShare(intent)
 
         // Create notification channels up front so "Location Alarms" is
         // immediately visible in system notification settings during onboarding,
@@ -44,7 +71,9 @@ class MainActivity : FlutterActivity() {
         NotificationHelper.ensureReminderChannel(this)
         NotificationHelper.ensureWatchChannel(this)
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        alarmChannel = channel
+        channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "addAlarm" -> {
                     val id = call.argument<String>("id")
@@ -319,6 +348,11 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "isAlarmRinging" -> result.success(AlarmForegroundService.isRinging)
+                "takeShare" -> {
+                    val payload = pendingShare
+                    pendingShare = null
+                    result.success(payload)
+                }
                 "stopAlarm" -> {
                     startService(
                         Intent(this, AlarmForegroundService::class.java).apply {
@@ -613,5 +647,31 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             settle(lastKnownLocation())
         }
+    }
+
+    private fun captureShare(intent: Intent?) {
+        val payload = extractShare(intent) ?: return
+        pendingShare = payload
+    }
+
+    /** Text or geo share from Maps, Calendar, or another app. Null for a normal launch. */
+    private fun extractShare(intent: Intent?): Map<String, String?>? {
+        if (intent == null) return null
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_VIEW) {
+            return null
+        }
+        val clip = intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: clip
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+        val html = intent.getStringExtra(Intent.EXTRA_HTML_TEXT)
+        val data = intent.dataString
+        if (text.isNullOrBlank() && subject.isNullOrBlank() && html.isNullOrBlank() && data.isNullOrBlank()) {
+            return null
+        }
+        return mapOf(
+            "text" to (text ?: html),
+            "subject" to subject,
+            "data" to data,
+        )
     }
 }

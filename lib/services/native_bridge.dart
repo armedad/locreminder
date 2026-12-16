@@ -210,4 +210,20 @@ class NativeBridge {
   Future<void> stopAlarm() {
     return _channel.invokeMethod<void>('stopAlarm');
   }
+
+  /// Share that launched or was delivered to the app, then forgotten.
+  ///
+  /// Keys: `text`, `subject`, `data`. Null when nothing is waiting.
+  Future<Map<Object?, Object?>?> takeShare() {
+    return _channel.invokeMapMethod<Object?, Object?>('takeShare');
+  }
+
+  /// Called when a share arrives while the app is already open.
+  void listenForShares(void Function(Map<Object?, Object?> payload) onShare) {
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'shared' && call.arguments is Map) {
+        onShare(Map<Object?, Object?>.from(call.arguments as Map));
+      }
+    });
+  }
 }

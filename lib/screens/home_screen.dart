@@ -10,6 +10,8 @@ import '../models/location_alarm.dart';
 import '../services/alarm_repository.dart';
 import '../services/native_bridge.dart';
 import '../services/offline_maps.dart';
+import '../services/share_resolver.dart';
+import '../services/shared_place.dart';
 import '../services/permission_service.dart';
 import '../services/unit_controller.dart';
 import '../theme/app_theme.dart';
@@ -77,10 +79,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// still is.
   Timer? _tracker;
 
+  /// Shares that arrive before the alarm list is loaded are held here.
+  bool _sharesReady = false;
+  Map<Object?, Object?>? _queuedShare;
+  String? _lastShareKey;
+  DateTime? _lastShareAt;
+  final _shareResolver = ShareResolver();
+
+  /// Same opening radius as the location picker.
+  static const _sharedRadiusMeters = 500.0;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _nativeBridge.listenForShares((payload) {
+      unawaited(_importShare(payload));
+    });
     _bootstrap();
   }
 
@@ -151,7 +166,61 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _updateTracking();
     } finally {
       if (mounted) setState(() => _loading = false);
+      _sharesReady = true;
+      await _importShare();
     }
+  }
+
+  /// Saves an alarm from a Maps or Calendar share.
+  Future<void> _importShare([Map<Object?, Object?>? pushed]) async {
+    if (!_sharesReady) {
+      if (pushed != null) _queuedShare = pushed;
+      return;
+    }
+    final raw = pushed ?? _queuedShare ?? await _nativeBridge.takeShare();
+    _queuedShare = null;
+    if (raw == null || !mounted) return;
+
+    final key = '${raw['data']}|${raw['text']}|${raw['subject']}';
+    final now = DateTime.now();
+    if (key == _lastShareKey &&
+        _lastShareAt != null &&
+        now.difference(_lastShareAt!) < const Duration(seconds: 3)) {
+      return;
+    }
+    _lastShareKey = key;
+    _lastShareAt = now;
+
+    final parsed = parseSharedPlace(
+      text: raw['text'] as String?,
+      subject: raw['subject'] as String?,
+      data: raw['data'] as String?,
+    );
+    if (parsed == null) {
+      _notify('No location in that share');
+      return;
+    }
+
+    if (parsed.position == null) {
+      _notify('Saving shared place…');
+    }
+    final resolved = await _shareResolver.resolve(parsed);
+    if (!mounted) return;
+    if (resolved == null) {
+      _notify('Could not find a location in that share');
+      return;
+    }
+
+    final alarm = LocationAlarm(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      label: resolved.label,
+      latitude: resolved.position.latitude,
+      longitude: resolved.position.longitude,
+      radiusMeters: _sharedRadiusMeters,
+      isActive: true,
+      createdAt: DateTime.now(),
+    );
+    await _persistAlarm(alarm);
   }
 
   Future<void> _refreshPermissions() async {
@@ -344,6 +413,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       autoEndOnExit: picked.autoEndOnExit,
     );
 
+    await _persistAlarm(alarm);
+  }
+
+  Future<void> _persistAlarm(LocationAlarm alarm) async {
     final registered = await _register(alarm);
     if (!registered || !mounted) return;
 
