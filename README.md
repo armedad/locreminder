@@ -110,6 +110,19 @@
 
 <br/>
 
+## Load Alarms
+
+**Menu → Load Alarms** installs a whole set of places from one JSON file. Paste a web address, or choose a file already on the phone. The address has to return the JSON itself. A normal GitHub page link is the website around the file, so the app cannot read it.
+
+These two are real sets you can paste in as-is. Each is the raw file on GitHub:
+
+- [Bellevue speed cameras](https://raw.githubusercontent.com/armedad/locreminder/private/speed-cameras/alarm-sets/bellevue-speed-cameras.json)
+- [Seattle speed cameras](https://raw.githubusercontent.com/armedad/locreminder/private/speed-cameras/alarm-sets/seattle-speed-cameras.json)
+
+After it loads, the set shows up in the menu. Turn it on to arm every place in the file.
+
+<br/>
+
 ---
 
 <br/>
@@ -217,12 +230,13 @@ LocReminder fixes that. Drop a pin on your destination, choose how close you wan
 
 GPS is a receive-only radio. The satellites broadcast, your phone listens, and nothing is sent anywhere. LocReminder compares the position that comes back against the spot you saved, both on the phone. It rings in a tunnel, on aeroplane mode, on a phone with no SIM card in it, on the 2G edge of a village cell. There is no server in this app to be out of reach of.
 
-**Two things do need a connection, and only while you are using them:**
+**A few things do need a connection, and only while you are using them:**
 
 | What | Why | What happens without it |
 |---|---|---|
 | **The map pictures** | Map tiles are images held on OpenStreetMap's servers. Nobody can send you a picture of a street your phone has never seen without a connection to send it over — this is true of Google Maps and every other map app, which is why they all have an offline-areas feature. | Everywhere you have looked at is kept on the phone for a month and still draws. So is the area around each alarm, saved when you set it. Outside that, the map goes blank — but the alarm, the distance readout and the arrival check all carry on. |
 | **Searching by name** | "Kamalapur Railway Station" has to be looked up somewhere. | Type the coordinates into the same box instead — `23.8103, 90.4125`, or a `geo:` link somebody sent you — and the map goes straight there with no request at all. Or drag the pin, which shows its coordinates. Either way the alarm is set exactly the same. |
+| **Load Alarms from a web address** | The JSON file has to be downloaded once. See [Load Alarms](#load-alarms). | Choose a JSON file already on the phone, or skip it. Alarms you already loaded keep working with no signal. |
 
 So the bus journey works like this: set the alarm before you go, or at the stop, while you still have signal. Then put the phone away. Whether the signal dies after that makes no difference to whether it rings.
 
